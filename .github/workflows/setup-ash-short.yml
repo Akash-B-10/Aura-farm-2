@@ -1,0 +1,508 @@
+name: Setup & Export ash-lunchbox-short.zip
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Generate all project files
+        run: |
+          mkdir -p ash-lunchbox-short/tools ash-lunchbox-short/.github/workflows
+
+          cat << 'EOF' > ash-lunchbox-short/package.json
+          {
+            "name": "ash-lunchbox-short",
+            "version": "1.0.0",
+            "type": "module",
+            "scripts": {
+              "render": "node render.js --script script.json --out out/frames"
+            },
+            "dependencies": {
+              "playwright": "^1.48.0",
+              "three": "^0.169.0"
+            }
+          }
+          EOF
+
+          cat << 'EOF' > ash-lunchbox-short/script.json
+          {
+            "title": "In This Town, Everyone Opens Their Fate at Midnight — Except the Janitor",
+            "fps": 30,
+            "width": 1080,
+            "height": 1920,
+            "duration_sec": 69,
+            "music": {
+              "file": "audio/bg_music.mp3",
+              "volume": 0.30,
+              "drop_at_sec": 41.0
+            },
+            "sfx_volume": 0.50,
+            "hero": {
+              "name": "Ash",
+              "outfit": "charcoal_hoodie_dark_cargo",
+              "prop": "wooden_mop_and_rusted_lunchbox"
+            }
+          }
+          EOF
+
+          cat << 'EOF' > ash-lunchbox-short/shots.js
+          import * as THREE from 'three';
+
+          function createBevelBox(w, h, d, color, roughness = 0.48, metalness = 0.12) {
+            const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+            const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            return mesh;
+          }
+
+          export function buildAsh() {
+            const ash = new THREE.Group();
+            ash.name = 'Ash_Janitor';
+
+            const torso = createBevelBox(1.25, 1.55, 0.72, 0x2a2d36, 0.75, 0.08);
+            torso.position.y = 2.1;
+            ash.add(torso);
+
+            const head = createBevelBox(0.95, 0.95, 0.95, 0xebd0b5, 0.5, 0.05);
+            head.position.y = 3.35;
+            ash.add(head);
+
+            const hood = createBevelBox(1.08, 0.45, 1.05, 0x22252e, 0.85, 0.05);
+            hood.position.set(0, 3.72, -0.05);
+            ash.add(hood);
+
+            const legL = createBevelBox(0.5, 1.3, 0.52, 0x1b1d24);
+            legL.position.set(-0.32, 0.65, 0);
+            const legR = legL.clone();
+            legR.position.x = 0.32;
+            ash.add(legL, legR);
+
+            // Wooden mop held calmly in right hand
+            const mopGroup = new THREE.Group();
+            const handle = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.06, 0.06, 4.1, 10),
+              new THREE.MeshStandardMaterial({ color: 0x8a623f, roughness: 0.8 })
+            );
+            handle.position.y = 2.05;
+            const mopHead = createBevelBox(0.9, 0.35, 0.55, 0xc9c4b8, 0.95, 0.0);
+            mopHead.position.y = 0.18;
+            mopGroup.add(handle, mopHead);
+            mopGroup.position.set(0.95, 0, 0.35);
+            mopGroup.rotation.z = 0.08;
+            ash.add(mopGroup);
+
+            // Rusted metal lunchbox at Ash's feet
+            const lunchbox = new THREE.Group();
+            const boxBase = createBevelBox(0.95, 0.58, 0.62, 0x7d3c28, 0.78, 0.45);
+            boxBase.position.y = 0.29;
+            const lid = createBevelBox(0.98, 0.14, 0.65, 0x69301e, 0.72, 0.5);
+            lid.position.set(0, 0.6, 0);
+            const glowCore = new THREE.Mesh(
+              new THREE.BoxGeometry(0.82, 0.08, 0.48),
+              new THREE.MeshBasicMaterial({ color: 0xfff0aa })
+            );
+            glowCore.position.set(0, 0.57, 0);
+            glowCore.visible = false;
+            lunchbox.add(boxBase, lid, glowCore);
+            lunchbox.position.set(-1.15, 0, 0.55);
+            ash.add(lunchbox);
+
+            ash.userData = { mopGroup, lid, glowCore, lunchbox };
+            return ash;
+          }
+
+          export function buildEntity() {
+            const entity = new THREE.Group();
+            entity.name = 'Sky_Entity';
+
+            const torso = createBevelBox(4.8, 7.2, 2.4, 0x09080f, 0.25, 0.75);
+            torso.position.set(0, 4.8, -6.5);
+            entity.add(torso);
+
+            const halo = new THREE.Mesh(
+              new THREE.TorusGeometry(3.2, 0.16, 12, 48),
+              new THREE.MeshBasicMaterial({ color: 0xffd25a })
+            );
+            halo.position.set(0, 8.6, -6.8);
+            entity.add(halo);
+
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff6d1 });
+            const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.2), eyeMat);
+            eyeL.position.set(-0.75, 8.8, -5.2);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = 0.75;
+            entity.add(eyeL, eyeR);
+
+            entity.visible = false;
+            entity.userData = { halo };
+            return entity;
+          }
+
+          export function applyShotState(t, camera, scene, ash, entity, ambientLight, keyLight) {
+            const { mopGroup, lid, glowCore } = ash.userData;
+
+            mopGroup.rotation.z = 0.08 + Math.sin(t * 1.4) * 0.025;
+
+            if (t < 14.0) {
+              entity.visible = false;
+              glowCore.visible = false;
+              lid.rotation.x = 0;
+              camera.position.set(0, 3.0, 10.5);
+              camera.lookAt(0, 2.1, 0);
+              scene.background = new THREE.Color(0x281938);
+              ambientLight.intensity = 0.72;
+              keyLight.color.setHex(0xffb470);
+              keyLight.intensity = 2.0;
+            } else if (t < 21.5) {
+              camera.position.set(2.8, 2.7, 6.2);
+              camera.lookAt(0, 2.3, 0);
+            } else if (t < 28.5) {
+              camera.position.set(-2.2, 2.4, 5.8);
+              camera.lookAt(0, 1.5, 0.3);
+              scene.background = new THREE.Color(0x1f222c);
+              ambientLight.intensity = 0.42;
+            } else if (t < 35.5) {
+              // Lunchbox latch bump + click
+              camera.position.set(-2.0, 0.9, 2.6);
+              camera.lookAt(-1.15, 0.45, 0.55);
+              const pop = t > 31.0 ? Math.min(1, (t - 31.0) / 0.35) : 0;
+              lid.rotation.x = -0.35 * pop;
+              glowCore.visible = pop > 0.2;
+            } else if (t < 40.5) {
+              // Slow-mo "Oops."
+              camera.position.set(0, 1.4, 4.3);
+              camera.lookAt(0, 3.0, 0);
+              keyLight.color.setHex(0xffe184);
+              keyLight.intensity = 2.4;
+            } else if (t < 55.5) {
+              // Sky inversion + Entity rise
+              const p = Math.min(1, (t - 40.5) / 10.0);
+              entity.visible = true;
+              entity.position.y = THREE.MathUtils.lerp(-14, 0, p);
+              entity.userData.halo.rotation.z = t * 0.8;
+              camera.position.set(0, 2.5, 14.5);
+              camera.lookAt(0, 4.8, -4.5);
+              scene.background = new THREE.Color(0x0b0614);
+              keyLight.color.setHex(0xffc947);
+              keyLight.intensity = 2.8 + Math.sin(t * 14) * 0.7;
+            } else if (t < 61.5) {
+              camera.position.set(6.2, 2.7, 7.8);
+              camera.lookAt(0, 2.4, -2);
+            } else {
+              // Hero rear-3/4 silhouette
+              entity.visible = true;
+              entity.position.y = 0;
+              lid.rotation.x = 0;
+              glowCore.visible = false;
+              camera.position.set(0.8, 2.2, 7.8);
+              camera.lookAt(0, 3.8, -5.5);
+            }
+          }
+          EOF
+
+          cat << 'EOF' > ash-lunchbox-short/film.js
+          import * as THREE from 'three';
+          import { buildAsh, buildEntity, applyShotState } from './shots.js';
+
+          function buildNoble(name, color, offsetX, offsetZ) {
+            const g = new THREE.Group();
+            g.name = name;
+            const body = new THREE.Mesh(
+              new THREE.BoxGeometry(1.15, 1.5, 0.68),
+              new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.35 })
+            );
+            body.position.y = 2.05;
+            const head = new THREE.Mesh(
+              new THREE.BoxGeometry(0.9, 0.9, 0.9),
+              new THREE.MeshStandardMaterial({ color: 0xedd2b7, roughness: 0.5 })
+            );
+            head.position.y = 3.25;
+            const sword = new THREE.Mesh(
+              new THREE.BoxGeometry(0.18, 2.2, 0.12),
+              new THREE.MeshBasicMaterial({ color: 0xffaa33 })
+            );
+            sword.position.set(0.85, 2.8, 0.3);
+            g.add(body, head, sword);
+            g.position.set(offsetX, 0, offsetZ);
+            g.lookAt(0, 2.0, 0);
+            g.userData = { sword };
+            return g;
+          }
+
+          export function createFilmScene(canvas, width = 1080, height = 1920) {
+            const renderer = new THREE.WebGLRenderer({
+              canvas,
+              antialias: true,
+              preserveDrawingBuffer: true
+            });
+            renderer.setSize(width, height, false);
+            renderer.shadowMap.enabled = true;
+
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x281938);
+
+            const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 250);
+            const ambientLight = new THREE.AmbientLight(0x8877aa, 0.72);
+            const keyLight = new THREE.DirectionalLight(0xffb470, 2.0);
+            keyLight.position.set(8, 16, 10);
+            keyLight.castShadow = true;
+            scene.add(ambientLight, keyLight);
+
+            const ground = new THREE.Mesh(
+              new THREE.CylinderGeometry(28, 28, 0.6, 36),
+              new THREE.MeshStandardMaterial({ color: 0x171622, roughness: 0.85 })
+            );
+            ground.position.y = -0.3;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            const ash = buildAsh();
+            const entity = buildEntity();
+            scene.add(ash, entity);
+
+            const nobles = [
+              buildNoble('Noble_King', 0x702499, -5.0, 2.5),
+              buildNoble('Noble_Lord', 0x1e5c99, 5.0, 2.5),
+              buildNoble('Noble_Guard', 0x8f2436, 0.0, 6.2)
+            ];
+            nobles.forEach((n) => scene.add(n));
+
+            function renderAtTime(t) {
+              applyShotState(t, camera, scene, ash, entity, ambientLight, keyLight);
+
+              const kneel = t >= 55.5 ? Math.min(1, (t - 55.5) / 1.2) : 0;
+              nobles.forEach((n) => {
+                n.position.y = -0.5 * kneel;
+                n.rotation.x = 0.45 * kneel;
+                n.userData.sword.visible = t < 44.0;
+              });
+
+              renderer.render(scene, camera);
+            }
+
+            return { renderAtTime, renderer, scene, camera };
+          }
+          EOF
+
+          cat << 'EOF' > ash-lunchbox-short/render.js
+          import fs from 'node:fs';
+          import http from 'node:http';
+          import path from 'node:path';
+          import { chromium } from 'playwright';
+
+          const args = process.argv.slice(2);
+          const scriptIdx = args.indexOf('--script');
+          const outIdx = args.indexOf('--out');
+          const scriptPath = scriptIdx !== -1 ? args[scriptIdx + 1] : 'script.json';
+          const outDir = outIdx !== -1 ? args[outIdx + 1] : 'out/frames';
+
+          const spec = JSON.parse(fs.readFileSync(scriptPath, 'utf8'));
+          fs.mkdirSync(outDir, { recursive: true });
+
+          const fps = spec.fps || 30;
+          const width = spec.width || 1080;
+          const height = spec.height || 1920;
+          const totalFrames = Math.ceil((spec.duration_sec || 69) * fps);
+
+          const mimeTypes = {
+            '.html': 'text/html; charset=utf-8',
+            '.js': 'application/javascript; charset=utf-8',
+            '.json': 'application/json; charset=utf-8'
+          };
+
+          const htmlContent = `<!doctype html>
+          <html>
+            <body style="margin:0;overflow:hidden;background:#000;">
+              <canvas id="c" width="${width}" height="${height}"></canvas>
+              <script type="importmap">
+                { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+              </script>
+              <script type="module">
+                import { createFilmScene } from '/film.js';
+                const canvas = document.getElementById('c');
+                const film = createFilmScene(canvas, ${width}, ${height});
+                window.__renderFrame = (t) => {
+                  film.renderAtTime(t);
+                  return canvas.toDataURL('image/png').split(',')[1];
+                };
+              </script>
+            </body>
+          </html>`;
+
+          const server = http.createServer((req, res) => {
+            const reqPath = (req.url || '/').split('?')[0];
+            if (reqPath === '/' || reqPath === '/render_host.html') {
+              res.writeHead(200, { 'Content-Type': mimeTypes['.html'] });
+              res.end(htmlContent);
+              return;
+            }
+            const filePath = path.resolve('.' + reqPath);
+            if (!filePath.startsWith(path.resolve('.')) || !fs.existsSync(filePath)) {
+              res.writeHead(404);
+              res.end('Not found');
+              return;
+            }
+            const ext = path.extname(filePath);
+            res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
+            fs.createReadStream(filePath).pipe(res);
+          });
+
+          await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+          const { port } = server.address();
+          const baseUrl = `http://127.0.0.1:${port}/`;
+
+          let browser;
+          try {
+            browser = await chromium.launch({
+              headless: true,
+              args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+            });
+            const page = await browser.newPage({ viewport: { width, height } });
+            await page.goto(baseUrl, { waitUntil: 'networkidle' });
+
+            for (let frame = 0; frame < totalFrames; frame++) {
+              const t = frame / fps;
+              const base64 = await page.evaluate((time) => window.__renderFrame(time), t);
+              const filePath = path.join(outDir, `frame_${String(frame).padStart(4, '0')}.png`);
+              fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
+            }
+          } finally {
+            if (browser) await browser.close();
+            server.close();
+          }
+
+          console.log(`Rendered ${totalFrames} frames to ${outDir}`);
+          EOF
+
+          cat << 'EOF' > ash-lunchbox-short/tools/generate_voice.py
+          import asyncio
+          import json
+          import os
+          import edge_tts
+
+          OUT_DIR = "audio"
+          os.makedirs(OUT_DIR, exist_ok=True)
+
+          LINES = [
+              ("01_narrator.mp3", 0.0, "en-US-GuyNeural", "+0%", "-2Hz",
+               "In this town, everyone opens their fate at midnight, except the janitor."),
+              ("02_narrator.mp3", 6.0, "en-US-GuyNeural", "+2%", "-2Hz",
+               "Kings pulled flaming swords. Lords drew shields of lightning. Ash? He brought a mop."),
+              ("03_noble.mp3", 15.0, "en-US-AndrewNeural", "+10%", "+4Hz",
+               "Hey, janitor! Keep sweeping! That rusted lunchbox will not make you a god."),
+              ("04_narrator.mp3", 22.0, "en-US-GuyNeural", "-6%", "-4Hz",
+               "They laughed while Ash quietly wiped the floor beside his bucket."),
+              ("05_ash.mp3", 36.0, "en-US-EricNeural", "-12%", "-8Hz",
+               "Oops."),
+              ("06_king.mp3", 56.0, "en-US-RogerNeural", "-6%", "+2Hz",
+               "What is inside that box?"),
+              ("07_entity.mp3", 62.0, "en-US-ChristopherNeural", "-22%", "-24Hz",
+               "Kneel. You begged the sky for crumbs, and called it fate. He did not even open his lunchbox. He just stopped sweeping the leftovers.")
+          ]
+
+          async def main():
+              manifest = []
+              for filename, start_sec, voice, rate, pitch, text in LINES:
+                  out_path = os.path.join(OUT_DIR, filename)
+                  communicate = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+                  await communicate.save(out_path)
+                  manifest.append({"file": out_path, "start_sec": start_sec})
+                  print(f"Generated {out_path} @ {start_sec}s")
+
+              with open(os.path.join(OUT_DIR, "vo_manifest.json"), "w", encoding="utf-8") as f:
+                  json.dump(manifest, f, indent=2)
+
+          if __name__ == "__main__":
+              asyncio.run(main())
+          EOF
+
+          cat << 'EOF' > ash-lunchbox-short/tools/generate_sfx.py
+          import json
+          import math
+          import os
+          import random
+          import struct
+          import wave
+
+          OUT_DIR = "audio"
+          SR = 44100
+          os.makedirs(OUT_DIR, exist_ok=True)
+
+          def write_wav(path, samples):
+              with wave.open(path, "w") as wf:
+                  wf.setnchannels(1)
+                  wf.setsampwidth(2)
+                  wf.setframerate(SR)
+                  frames = bytearray()
+                  for s in samples:
+                      val = max(-1.0, min(1.0, s))
+                      frames.extend(struct.pack("<h", int(val * 32767)))
+                  wf.writeframes(bytes(frames))
+
+          def make_latch_click():
+              n = int(SR * 0.18)
+              samples = []
+              for i in range(n):
+                  t = i / SR
+                  env = math.exp(-t * 42.0)
+                  tone = math.sin(2 * math.pi * 1650 * t) * 0.65 + (random.random() * 2 - 1) * 0.35
+                  samples.append(tone * env)
+              return samples
+
+          def make_shockwave():
+              n = int(SR * 1.4)
+              samples = []
+              for i in range(n):
+                  t = i / SR
+                  freq = 140.0 * math.exp(-t * 2.2) + 32.0
+                  env = math.exp(-t * 2.4)
+                  samples.append(math.sin(2 * math.pi * freq * t) * env * 0.9)
+              return samples
+
+          def make_sky_drop():
+              n = int(SR * 2.6)
+              samples = []
+              for i in range(n):
+                  t = i / SR
+                  env = math.exp(-t * 1.05)
+                  sub = math.sin(2 * math.pi * (55.0 - 18.0 * (t / 2.6)) * t)
+                  rumble = (random.random() * 2 - 1) * 0.25 * math.exp(-t * 0.8)
+                  samples.append((sub * 0.75 + rumble) * env)
+              return samples
+
+          def main():
+              events = [
+                  ("sfx_latch_click.wav", 31.0, make_latch_click()),
+                  ("sfx_oops_shockwave.wav", 36.2, make_shockwave()),
+                  ("sfx_sky_drop.wav", 41.0, make_sky_drop())
+              ]
+              manifest = []
+              for fname, start_sec, samples in events:
+                  out_path = os.path.join(OUT_DIR, fname)
+                  write_wav(out_path, samples)
+                  manifest.append({"file": out_path, "start_sec": start_sec})
+                  print(f"Generated {out_path} @ {start_sec}s")
+
+              with open(os.path.join(OUT_DIR, "sfx_manifest.json"), "w", encoding="utf-8") as f:
+                  json.dump(manifest, f, indent=2)
+
+          if __name__ == "__main__":
+              main()
+          EOF
+
+          cat << 'RENDER_YML_EOF' > ash-lunchbox-short/.github/workflows/render-short.yml
+          name: Render Ash Lunchbox
