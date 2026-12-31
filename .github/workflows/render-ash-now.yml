@@ -1,0 +1,375 @@
+name: Render Ash Lunchbox Short (One-Shot)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_music:
+        description: 'Mix audio/bg_music.mp3 at 30% volume if present'
+        required: false
+        default: 'true'
+
+jobs:
+  prep-audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Generate voiceovers (edge-tts) and procedural SFX
+        run: |
+          mkdir -p tools audio
+          pip install edge-tts
+
+          cat << 'EOF' > tools/generate_voice.py
+          import asyncio, json, os, edge_tts
+
+          OUT_DIR = "audio"
+          os.makedirs(OUT_DIR, exist_ok=True)
+
+          LINES = [
+              ("01_narrator.mp3", 0.0, "en-US-GuyNeural", "+0%", "-2Hz",
+               "In this town, everyone opens their fate at midnight, except the janitor."),
+              ("02_narrator.mp3", 6.0, "en-US-GuyNeural", "+2%", "-2Hz",
+               "Kings pulled flaming swords. Lords drew shields of lightning. Ash? He brought a mop."),
+              ("03_noble.mp3", 15.0, "en-US-AndrewNeural", "+10%", "+4Hz",
+               "Hey, janitor! Keep sweeping! That rusted lunchbox will not make you a god."),
+              ("04_narrator.mp3", 22.0, "en-US-GuyNeural", "-6%", "-4Hz",
+               "They laughed while Ash quietly wiped the floor beside his bucket."),
+              ("05_ash.mp3", 36.0, "en-US-EricNeural", "-12%", "-8Hz",
+               "Oops."),
+              ("06_king.mp3", 56.0, "en-US-RogerNeural", "-6%", "+2Hz",
+               "What is inside that box?"),
+              ("07_entity.mp3", 62.0, "en-US-ChristopherNeural", "-22%", "-24Hz",
+               "Kneel. You begged the sky for crumbs, and called it fate. He did not even open his lunchbox. He just stopped sweeping the leftovers.")
+          ]
+
+          async def main():
+              manifest = []
+              for filename, start_sec, voice, rate, pitch, text in LINES:
+                  out_path = os.path.join(OUT_DIR, filename)
+                  await edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch).save(out_path)
+                  manifest.append({"file": out_path, "start_sec": start_sec})
+                  print(f"Generated {out_path} @ {start_sec}s")
+              with open(os.path.join(OUT_DIR, "vo_manifest.json"), "w", encoding="utf-8") as f:
+                  json.dump(manifest, f, indent=2)
+
+          if __name__ == "__main__":
+              asyncio.run(main())
+          EOF
+
+          cat << 'EOF' > tools/generate_sfx.py
+          import json, math, os, random, struct, wave
+
+          OUT_DIR = "audio"
+          SR = 44100
+          os.makedirs(OUT_DIR, exist_ok=True)
+
+          def write_wav(path, samples):
+              with wave.open(path, "w") as wf:
+                  wf.setnchannels(1)
+                  wf.setsampwidth(2)
+                  wf.setframerate(SR)
+                  frames = bytearray()
+                  for s in samples:
+                      val = max(-1.0, min(1.0, s))
+                      frames.extend(struct.pack("<h", int(val * 32767)))
+                  wf.writeframes(bytes(frames))
+
+          def make_latch_click():
+              return [(math.sin(2*math.pi*1650*(i/SR))*0.65 + (random.random()*2-1)*0.35)*math.exp(-(i/SR)*42.0) for i in range(int(SR*0.18))]
+
+          def make_shockwave():
+              return [math.sin(2*math.pi*(140.0*math.exp(-(i/SR)*2.2)+32.0)*(i/SR))*math.exp(-(i/SR)*2.4)*0.9 for i in range(int(SR*1.4))]
+
+          def make_sky_drop():
+              return [(math.sin(2*math.pi*(55.0-18.0*((i/SR)/2.6))*(i/SR))*0.75 + (random.random()*2-1)*0.25*math.exp(-(i/SR)*0.8))*math.exp(-(i/SR)*1.05) for i in range(int(SR*2.6))]
+
+          events = [
+              ("sfx_latch_click.wav", 31.0, make_latch_click()),
+              ("sfx_oops_shockwave.wav", 36.2, make_shockwave()),
+              ("sfx_sky_drop.wav", 41.0, make_sky_drop())
+          ]
+          manifest = []
+          for fname, start_sec, samples in events:
+              out_path = os.path.join(OUT_DIR, fname)
+              write_wav(out_path, samples)
+              manifest.append({"file": out_path, "start_sec": start_sec})
+          with open(os.path.join(OUT_DIR, "sfx_manifest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+          EOF
+
+          python3 tools/generate_voice.py
+          python3 tools/generate_sfx.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ash-audio-bundle
+          path: audio/
+
+  render-chunks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Write project files and render chunk \${{ matrix.chunk }}
+        env:
+          CHUNK: \${{ matrix.chunk }}
+        run: |
+          cat << 'EOF' > package.json
+          {
+            "name": "ash-lunchbox-short",
+            "version": "1.0.0",
+            "type": "module",
+            "dependencies": {
+              "playwright": "^1.48.0",
+              "three": "^0.169.0"
+            }
+          }
+          EOF
+
+          cat << 'EOF' > script.json
+          {
+            "fps": 30,
+            "width": 1080,
+            "height": 1920,
+            "duration_sec": 69
+          }
+          EOF
+
+          cat << 'EOF' > shots.js
+          import * as THREE from 'three';
+
+          function createBevelBox(w, h, d, color, roughness = 0.48, metalness = 0.12) {
+            const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+            const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+            const mesh = new THREE.Mesh(geo, mat);
+            return mesh;
+          }
+
+          export function buildAsh() {
+            const ash = new THREE.Group();
+            const torso = createBevelBox(1.25, 1.55, 0.72, 0x2a2d36, 0.75, 0.08);
+            torso.position.y = 2.1;
+            const head = createBevelBox(0.95, 0.95, 0.95, 0xebd0b5, 0.5, 0.05);
+            head.position.y = 3.35;
+            const hood = createBevelBox(1.08, 0.45, 1.05, 0x22252e, 0.85, 0.05);
+            hood.position.set(0, 3.72, -0.05);
+            const legL = createBevelBox(0.5, 1.3, 0.52, 0x1b1d24);
+            legL.position.set(-0.32, 0.65, 0);
+            const legR = legL.clone();
+            legR.position.x = 0.32;
+            ash.add(torso, head, hood, legL, legR);
+
+            const mopGroup = new THREE.Group();
+            const handle = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.06, 0.06, 4.1, 10),
+              new THREE.MeshStandardMaterial({ color: 0x8a623f, roughness: 0.8 })
+            );
+            handle.position.y = 2.05;
+            const mopHead = createBevelBox(0.9, 0.35, 0.55, 0xc9c4b8, 0.95, 0.0);
+            mopHead.position.y = 0.18;
+            mopGroup.add(handle, mopHead);
+            mopGroup.position.set(0.95, 0, 0.35);
+            mopGroup.rotation.z = 0.08;
+            ash.add(mopGroup);
+
+            const lunchbox = new THREE.Group();
+            const boxBase = createBevelBox(0.95, 0.58, 0.62, 0x7d3c28, 0.78, 0.45);
+            boxBase.position.y = 0.29;
+            const lid = createBevelBox(0.98, 0.14, 0.65, 0x69301e, 0.72, 0.5);
+            lid.position.set(0, 0.6, 0);
+            const glowCore = new THREE.Mesh(
+              new THREE.BoxGeometry(0.82, 0.08, 0.48),
+              new THREE.MeshBasicMaterial({ color: 0xfff0aa })
+            );
+            glowCore.position.set(0, 0.57, 0);
+            glowCore.visible = false;
+            lunchbox.add(boxBase, lid, glowCore);
+            lunchbox.position.set(-1.15, 0, 0.55);
+            ash.add(lunchbox);
+
+            ash.userData = { mopGroup, lid, glowCore };
+            return ash;
+          }
+
+          export function buildEntity() {
+            const entity = new THREE.Group();
+            const torso = createBevelBox(4.8, 7.2, 2.4, 0x09080f, 0.25, 0.75);
+            torso.position.set(0, 4.8, -6.5);
+            const halo = new THREE.Mesh(
+              new THREE.TorusGeometry(3.2, 0.16, 12, 48),
+              new THREE.MeshBasicMaterial({ color: 0xffd25a })
+            );
+            halo.position.set(0, 8.6, -6.8);
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff6d1 });
+            const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.2), eyeMat);
+            eyeL.position.set(-0.75, 8.8, -5.2);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = 0.75;
+            entity.add(torso, halo, eyeL, eyeR);
+            entity.visible = false;
+            entity.userData = { halo };
+            return entity;
+          }
+
+          export function applyShotState(t, camera, scene, ash, entity, ambientLight, keyLight) {
+            const { mopGroup, lid, glowCore } = ash.userData;
+            mopGroup.rotation.z = 0.08 + Math.sin(t * 1.4) * 0.025;
+
+            if (t < 14.0) {
+              entity.visible = false;
+              glowCore.visible = false;
+              lid.rotation.x = 0;
+              camera.position.set(0, 3.0, 10.5);
+              camera.lookAt(0, 2.1, 0);
+              scene.background = new THREE.Color(0x281938);
+              ambientLight.intensity = 0.72;
+              keyLight.color.setHex(0xffb470);
+              keyLight.intensity = 2.0;
+            } else if (t < 21.5) {
+              camera.position.set(2.8, 2.7, 6.2);
+              camera.lookAt(0, 2.3, 0);
+            } else if (t < 28.5) {
+              camera.position.set(-2.2, 2.4, 5.8);
+              camera.lookAt(0, 1.5, 0.3);
+              scene.background = new THREE.Color(0x1f222c);
+              ambientLight.intensity = 0.42;
+            } else if (t < 35.5) {
+              camera.position.set(-2.0, 0.9, 2.6);
+              camera.lookAt(-1.15, 0.45, 0.55);
+              const pop = t > 31.0 ? Math.min(1, (t - 31.0) / 0.35) : 0;
+              lid.rotation.x = -0.35 * pop;
+              glowCore.visible = pop > 0.2;
+            } else if (t < 40.5) {
+              camera.position.set(0, 1.4, 4.3);
+              camera.lookAt(0, 3.0, 0);
+              keyLight.color.setHex(0xffe184);
+              keyLight.intensity = 2.4;
+            } else if (t < 55.5) {
+              const p = Math.min(1, (t - 40.5) / 10.0);
+              entity.visible = true;
+              entity.position.y = THREE.MathUtils.lerp(-14, 0, p);
+              entity.userData.halo.rotation.z = t * 0.8;
+              camera.position.set(0, 2.5, 14.5);
+              camera.lookAt(0, 4.8, -4.5);
+              scene.background = new THREE.Color(0x0b0614);
+              keyLight.color.setHex(0xffc947);
+              keyLight.intensity = 2.8 + Math.sin(t * 14) * 0.7;
+            } else if (t < 61.5) {
+              camera.position.set(6.2, 2.7, 7.8);
+              camera.lookAt(0, 2.4, -2);
+            } else {
+              entity.visible = true;
+              entity.position.y = 0;
+              lid.rotation.x = 0;
+              glowCore.visible = false;
+              camera.position.set(0.8, 2.2, 7.8);
+              camera.lookAt(0, 3.8, -5.5);
+            }
+          }
+          EOF
+
+          cat << 'EOF' > film.js
+          import * as THREE from 'three';
+          import { buildAsh, buildEntity, applyShotState } from './shots.js';
+
+          function buildNoble(color, offsetX, offsetZ) {
+            const g = new THREE.Group();
+            const body = new THREE.Mesh(
+              new THREE.BoxGeometry(1.15, 1.5, 0.68),
+              new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.35 })
+            );
+            body.position.y = 2.05;
+            const head = new THREE.Mesh(
+              new THREE.BoxGeometry(0.9, 0.9, 0.9),
+              new THREE.MeshStandardMaterial({ color: 0xedd2b7, roughness: 0.5 })
+            );
+            head.position.y = 3.25;
+            const sword = new THREE.Mesh(
+              new THREE.BoxGeometry(0.18, 2.2, 0.12),
+              new THREE.MeshBasicMaterial({ color: 0xffaa33 })
+            );
+            sword.position.set(0.85, 2.8, 0.3);
+            g.add(body, head, sword);
+            g.position.set(offsetX, 0, offsetZ);
+            g.lookAt(0, 2.0, 0);
+            g.userData = { sword };
+            return g;
+          }
+
+          export function createFilmScene(canvas, width = 1080, height = 1920) {
+            const renderer = new THREE.WebGLRenderer({
+              canvas,
+              antialias: false,
+              preserveDrawingBuffer: true
+            });
+            renderer.setSize(width, height, false);
+
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x281938);
+            const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 250);
+            const ambientLight = new THREE.AmbientLight(0x8877aa, 0.72);
+            const keyLight = new THREE.DirectionalLight(0xffb470, 2.0);
+            keyLight.position.set(8, 16, 10);
+            scene.add(ambientLight, keyLight);
+
+            const ground = new THREE.Mesh(
+              new THREE.CylinderGeometry(28, 28, 0.6, 36),
+              new THREE.MeshStandardMaterial({ color: 0x171622, roughness: 0.85 })
+            );
+            ground.position.y = -0.3;
+            scene.add(ground);
+
+            const ash = buildAsh();
+            const entity = buildEntity();
+            scene.add(ash, entity);
+
+            const nobles = [
+              buildNoble(0x702499, -5.0, 2.5),
+              buildNoble(0x1e5c99, 5.0, 2.5),
+              buildNoble(0x8f2436, 0.0, 6.2)
+            ];
+            nobles.forEach((n) => scene.add(n));
+
+            function renderAtTime(t) {
+              applyShotState(t, camera, scene, ash, entity, ambientLight, keyLight);
+              const kneel = t >= 55.5 ? Math.min(1, (t - 55.5) / 1.2) : 0;
+              nobles.forEach((n) => {
+                n.position.y = -0.5 * kneel;
+                n.rotation.x = 0.45 * kneel;
+                n.userData.sword.visible = t < 44.0;
+              });
+              renderer.render(scene, camera);
+            }
+
+            return { renderAtTime };
+          }
+          EOF
+
+          cat << 'EOF' > render.js
+          import fs from 'node:fs';
+          import http from 'node:http';
+          import path from 'node:path';
+          import { chromium } from 'playwright';
+
+          const args = process.argv.slice(2);
+          const getArg = (flag, def) => {
+            const idx = args.indexOf(flag);
+            return idx !== -1 ? Number(args[idx + 1]) : def;
+          };
+          const chunk = getArg('--chunk', 0);
+          const totalChunks = getArg('--total-chunks', 6);
+          const fps = 30;
+          const width = 1080;
+          const height = 1920;
+          const totalFrames = 69 * fps;
