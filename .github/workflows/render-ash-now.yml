@@ -3,10 +3,22 @@ name: Render Ash Lunchbox Short (One-Shot)
 on:
   workflow_dispatch:
     inputs:
+      quality:
+        description: 'preview (540x960 @ 15fps) or full (1080x1920 @ 30fps)'
+        type: choice
+        required: true
+        default: preview
+        options:
+          - preview
+          - full
       include_music:
         description: 'Mix audio/bg_music.mp3 at 30% volume if present'
-        required: false
+        type: choice
+        required: true
         default: 'true'
+        options:
+          - 'true'
+          - 'false'
 
 jobs:
   prep-audio:
@@ -20,8 +32,9 @@ jobs:
 
       - name: Generate voiceovers (edge-tts) and procedural SFX
         run: |
+          set -euo pipefail
           mkdir -p tools audio
-          pip install edge-tts
+          pip install --no-cache-dir edge-tts
 
           cat << 'EOF' > tools/generate_voice.py
           import asyncio, json, os, edge_tts
@@ -103,15 +116,17 @@ jobs:
 
           python3 tools/generate_voice.py
           python3 tools/generate_sfx.py
+          ls -la audio
 
       - uses: actions/upload-artifact@v4
         with:
           name: ash-audio-bundle
           path: audio/
+          compression-level: 0
 
   render-chunks:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -121,10 +136,33 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Write project files and render chunk \${{ matrix.chunk }}
+      - name: Write project files and render chunk ${{ matrix.chunk }}
         env:
-          CHUNK: \${{ matrix.chunk }}
+          CHUNK: ${{ matrix.chunk }}
+          QUALITY: ${{ inputs.quality }}
         run: |
+          set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$PWD/.ms-playwright"
+
+          if [ "$QUALITY" = "preview" ]; then
+            WIDTH=540
+            HEIGHT=960
+            FPS=15
+          else
+            WIDTH=1080
+            HEIGHT=1920
+            FPS=30
+          fi
+
+          cat << EOF > script.json
+          {
+            "fps": ${FPS},
+            "width": ${WIDTH},
+            "height": ${HEIGHT},
+            "duration_sec": 69
+          }
+          EOF
+
           cat << 'EOF' > package.json
           {
             "name": "ash-lunchbox-short",
@@ -137,23 +175,13 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > script.json
-          {
-            "fps": 30,
-            "width": 1080,
-            "height": 1920,
-            "duration_sec": 69
-          }
-          EOF
-
           cat << 'EOF' > shots.js
           import * as THREE from 'three';
 
           function createBevelBox(w, h, d, color, roughness = 0.48, metalness = 0.12) {
             const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
             const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
-            const mesh = new THREE.Mesh(geo, mat);
-            return mesh;
+            return new THREE.Mesh(geo, mat);
           }
 
           export function buildAsh() {
@@ -369,7 +397,107 @@ jobs:
           };
           const chunk = getArg('--chunk', 0);
           const totalChunks = getArg('--total-chunks', 6);
-          const fps = 30;
-          const width = 1080;
-          const height = 1920;
-          const totalFrames = 69 * fps;
+          const spec = JSON.parse(fs.readFileSync('script.json', 'utf8'));
+          const fps = spec.fps || 30;
+          const width = spec.width || 1080;
+          const height = spec.height || 1920;
+          const totalFrames = (spec.duration_sec || 69) * fps;
+          const perChunk = Math.ceil(totalFrames / totalChunks);
+          const startFrame = chunk * perChunk;
+          const endFrame = Math.min(totalFrames, startFrame + perChunk);
+
+          const outDir = 'out/frames';
+          fs.mkdirSync(outDir, { recursive: true });
+
+          const htmlContent = `<!doctype html>
+          <html><body style="margin:0;overflow:hidden;background:#000;">
+            <canvas id="c" width="${width}" height="${height}"></canvas>
+            <script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js" } }</script>
+            <script type="module">
+              import { createFilmScene } from '/film.js';
+              const canvas = document.getElementById('c');
+              const film = createFilmScene(canvas, ${width}, ${height});
+              window.__renderFrame = (t) => {
+                film.renderAtTime(t);
+                return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
+              };
+            </script>
+          </body></html>`;
+
+          const server = http.createServer((req, res) => {
+            const reqPath = (req.url || '/').split('?')[0];
+            if (reqPath === '/' || reqPath === '/render_host.html') {
+              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+              res.end(htmlContent);
+              return;
+            }
+            const filePath = path.resolve('.' + reqPath);
+            if (!filePath.startsWith(path.resolve('.')) || !fs.existsSync(filePath)) {
+              res.writeHead(404);
+              res.end('Not found');
+              return;
+            }
+            const ext = path.extname(filePath);
+            res.writeHead(200, { 'Content-Type': ext === '.js' ? 'application/javascript' : 'application/octet-stream' });
+            fs.createReadStream(filePath).pipe(res);
+          });
+
+          await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+          const { port } = server.address();
+
+          let browser;
+          try {
+            browser = await chromium.launch({
+              headless: true,
+              args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+            });
+            const page = await browser.newPage({ viewport: { width, height } });
+            await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle' });
+
+            for (let frame = startFrame; frame < endFrame; frame++) {
+              const base64 = await page.evaluate((time) => window.__renderFrame(time), frame / fps);
+              fs.writeFileSync(path.join(outDir, `frame_${String(frame).padStart(4, '0')}.jpg`), Buffer.from(base64, 'base64'));
+            }
+          } finally {
+            if (browser) await browser.close();
+            server.close();
+          }
+          console.log(`Chunk ${chunk}: rendered ${startFrame}..${endFrame - 1} (${width}x${height}@${fps})`);
+          EOF
+
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          node -e "import('playwright').then(async ({chromium}) => { const b = await chromium.launch({ headless: true, args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] }); console.log('CHROMIUM_OK', b.version()); await b.close(); })"
+          node render.js --chunk "$CHUNK" --total-chunks 6
+          ls -la out/frames | head -n 10
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ash-chunk-${{ matrix.chunk }}
+          path: out/frames/*.jpg
+          compression-level: 0
+
+  merge-video:
+    needs: [prep-audio, render-chunks]
+    runs-on: ubuntu-latest
+    env:
+      INCLUDE_MUSIC: ${{ inputs.include_music }}
+      QUALITY: ${{ inputs.quality }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Install FFmpeg and assemble final + silent MP4
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p out/frames audio
+          cp artifacts/ash-audio-bundle/* audio/
+
+          FRAME_COUNT=0
+          for i in 0 1 2 3 4 5; do
+            if [ -d "artifacts/ash-chunk-$i" ]; then
+              cp artifacts/ash-chunk-$i/*.jpg out/f
