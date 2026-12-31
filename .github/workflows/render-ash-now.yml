@@ -137,15 +137,15 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Write project files and render chunk ${{ matrix.chunk }}
+      - name: Write project files and render chunk \${{ matrix.chunk }}
         env:
-          CHUNK: ${{ matrix.chunk }}
-          QUALITY: ${{ inputs.quality }}
+          CHUNK: \${{ matrix.chunk }}
+          QUALITY: \${{ inputs.quality }}
         run: |
           set -euo pipefail
-          export PLAYWRIGHT_BROWSERS_PATH="$PWD/.ms-playwright"
+          export PLAYWRIGHT_BROWSERS_PATH="\$PWD/.ms-playwright"
 
-          if [ "$QUALITY" = "preview" ]; then
+          if [ "\$QUALITY" = "preview" ]; then
             WIDTH=540
             HEIGHT=960
             FPS=15
@@ -157,9 +157,9 @@ jobs:
 
           cat << EOF > script.json
           {
-            "fps": ${FPS},
-            "width": ${WIDTH},
-            "height": ${HEIGHT},
+            "fps": \${FPS},
+            "width": \${WIDTH},
+            "height": \${HEIGHT},
             "duration_sec": 69
           }
           EOF
@@ -265,241 +265,4 @@ jobs:
               ambientLight.intensity = 0.72;
               keyLight.color.setHex(0xffb470);
               keyLight.intensity = 2.0;
-            } else if (t < 21.5) {
-              camera.position.set(2.8, 2.7, 6.2);
-              camera.lookAt(0, 2.3, 0);
-            } else if (t < 28.5) {
-              camera.position.set(-2.2, 2.4, 5.8);
-              camera.lookAt(0, 1.5, 0.3);
-              scene.background = new THREE.Color(0x1f222c);
-              ambientLight.intensity = 0.42;
-            } else if (t < 35.5) {
-              camera.position.set(-2.0, 0.9, 2.6);
-              camera.lookAt(-1.15, 0.45, 0.55);
-              const pop = t > 31.0 ? Math.min(1, (t - 31.0) / 0.35) : 0;
-              lid.rotation.x = -0.35 * pop;
-              glowCore.visible = pop > 0.2;
-            } else if (t < 40.5) {
-              camera.position.set(0, 1.4, 4.3);
-              camera.lookAt(0, 3.0, 0);
-              keyLight.color.setHex(0xffe184);
-              keyLight.intensity = 2.4;
-            } else if (t < 55.5) {
-              const p = Math.min(1, (t - 40.5) / 10.0);
-              entity.visible = true;
-              entity.position.y = THREE.MathUtils.lerp(-14, 0, p);
-              entity.userData.halo.rotation.z = t * 0.8;
-              camera.position.set(0, 2.5, 14.5);
-              camera.lookAt(0, 4.8, -4.5);
-              scene.background = new THREE.Color(0x0b0614);
-              keyLight.color.setHex(0xffc947);
-              keyLight.intensity = 2.8 + Math.sin(t * 14) * 0.7;
-            } else if (t < 61.5) {
-              camera.position.set(6.2, 2.7, 7.8);
-              camera.lookAt(0, 2.4, -2);
-            } else {
-              entity.visible = true;
-              entity.position.y = 0;
-              lid.rotation.x = 0;
-              glowCore.visible = false;
-              camera.position.set(0.8, 2.2, 7.8);
-              camera.lookAt(0, 3.8, -5.5);
-            }
-          }
-          EOF
-
-          cat << 'EOF' > film.js
-          import * as THREE from 'three';
-          import { buildAsh, buildEntity, applyShotState } from './shots.js';
-
-          function buildNoble(color, offsetX, offsetZ) {
-            const g = new THREE.Group();
-            const body = new THREE.Mesh(
-              new THREE.BoxGeometry(1.15, 1.5, 0.68),
-              new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.35 })
-            );
-            body.position.y = 2.05;
-            const head = new THREE.Mesh(
-              new THREE.BoxGeometry(0.9, 0.9, 0.9),
-              new THREE.MeshStandardMaterial({ color: 0xedd2b7, roughness: 0.5 })
-            );
-            head.position.y = 3.25;
-            const sword = new THREE.Mesh(
-              new THREE.BoxGeometry(0.18, 2.2, 0.12),
-              new THREE.MeshBasicMaterial({ color: 0xffaa33 })
-            );
-            sword.position.set(0.85, 2.8, 0.3);
-            g.add(body, head, sword);
-            g.position.set(offsetX, 0, offsetZ);
-            g.lookAt(0, 2.0, 0);
-            g.userData = { sword };
-            return g;
-          }
-
-          export function createFilmScene(canvas, width = 1080, height = 1920) {
-            const renderer = new THREE.WebGLRenderer({
-              canvas,
-              antialias: false,
-              preserveDrawingBuffer: true
-            });
-            renderer.setSize(width, height, false);
-
-            const scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x281938);
-            const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 250);
-            const ambientLight = new THREE.AmbientLight(0x8877aa, 0.72);
-            const keyLight = new THREE.DirectionalLight(0xffb470, 2.0);
-            keyLight.position.set(8, 16, 10);
-            scene.add(ambientLight, keyLight);
-
-            const ground = new THREE.Mesh(
-              new THREE.CylinderGeometry(28, 28, 0.6, 36),
-              new THREE.MeshStandardMaterial({ color: 0x171622, roughness: 0.85 })
-            );
-            ground.position.y = -0.3;
-            scene.add(ground);
-
-            const ash = buildAsh();
-            const entity = buildEntity();
-            scene.add(ash, entity);
-
-            const nobles = [
-              buildNoble(0x702499, -5.0, 2.5),
-              buildNoble(0x1e5c99, 5.0, 2.5),
-              buildNoble(0x8f2436, 0.0, 6.2)
-            ];
-            nobles.forEach((n) => scene.add(n));
-
-            function renderAtTime(t) {
-              applyShotState(t, camera, scene, ash, entity, ambientLight, keyLight);
-              const kneel = t >= 55.5 ? Math.min(1, (t - 55.5) / 1.2) : 0;
-              nobles.forEach((n) => {
-                n.position.y = -0.5 * kneel;
-                n.rotation.x = 0.45 * kneel;
-                n.userData.sword.visible = t < 44.0;
-              });
-              renderer.render(scene, camera);
-            }
-
-            return { renderAtTime };
-          }
-          EOF
-
-          cat << 'EOF' > render.js
-          import fs from 'node:fs';
-          import http from 'node:http';
-          import path from 'node:path';
-          import { chromium } from 'playwright';
-
-          const args = process.argv.slice(2);
-          const getArg = (flag, def) => {
-            const idx = args.indexOf(flag);
-            return idx !== -1 ? Number(args[idx + 1]) : def;
-          };
-          const chunk = getArg('--chunk', 0);
-          const totalChunks = getArg('--total-chunks', 6);
-          const spec = JSON.parse(fs.readFileSync('script.json', 'utf8'));
-          const fps = spec.fps || 30;
-          const width = spec.width || 1080;
-          const height = spec.height || 1920;
-          const totalFrames = (spec.duration_sec || 69) * fps;
-          const perChunk = Math.ceil(totalFrames / totalChunks);
-          const startFrame = chunk * perChunk;
-          const endFrame = Math.min(totalFrames, startFrame + perChunk);
-
-          const outDir = 'out/frames';
-          fs.mkdirSync(outDir, { recursive: true });
-
-          const htmlContent = `<!doctype html>
-          <html><body style="margin:0;overflow:hidden;background:#000;">
-            <canvas id="c" width="${width}" height="${height}"></canvas>
-            <script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js" } }</script>
-            <script type="module">
-              import { createFilmScene } from '/film.js';
-              const canvas = document.getElementById('c');
-              const film = createFilmScene(canvas, ${width}, ${height});
-              window.__renderFrame = (t) => {
-                film.renderAtTime(t);
-                return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
-              };
-            </script>
-          </body></html>`;
-
-          const server = http.createServer((req, res) => {
-            const reqPath = (req.url || '/').split('?')[0];
-            if (reqPath === '/' || reqPath === '/render_host.html') {
-              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-              res.end(htmlContent);
-              return;
-            }
-            const filePath = path.resolve('.' + reqPath);
-            if (!filePath.startsWith(path.resolve('.')) || !fs.existsSync(filePath)) {
-              res.writeHead(404);
-              res.end('Not found');
-              return;
-            }
-            const ext = path.extname(filePath);
-            res.writeHead(200, { 'Content-Type': ext === '.js' ? 'application/javascript' : 'application/octet-stream' });
-            fs.createReadStream(filePath).pipe(res);
-          });
-
-          await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-          const { port } = server.address();
-
-          let browser;
-          try {
-            browser = await chromium.launch({
-              headless: true,
-              args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-            });
-            const page = await browser.newPage({ viewport: { width, height } });
-            await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle' });
-
-            for (let frame = startFrame; frame < endFrame; frame++) {
-              const base64 = await page.evaluate((time) => window.__renderFrame(time), frame / fps);
-              fs.writeFileSync(path.join(outDir, `frame_${String(frame).padStart(4, '0')}.jpg`), Buffer.from(base64, 'base64'));
-            }
-          } finally {
-            if (browser) await browser.close();
-            server.close();
-          }
-          console.log(`Chunk ${chunk}: rendered ${startFrame}..${endFrame - 1} (${width}x${height}@${fps})`);
-          EOF
-
-          npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium
-          node -e "import('playwright').then(async ({chromium}) => { const b = await chromium.launch({ headless: true, args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] }); console.log('CHROMIUM_OK', b.version()); await b.close(); })"
-          node render.js --chunk "$CHUNK" --total-chunks 6
-          ls -la out/frames | head -n 10
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ash-chunk-${{ matrix.chunk }}
-          path: out/frames/*.jpg
-          if-no-files-found: error
-          compression-level: 0
-
-  merge-video:
-    needs: [prep-audio, render-chunks]
-    runs-on: ubuntu-latest
-    env:
-      INCLUDE_MUSIC: ${{ inputs.include_music }}
-      QUALITY: ${{ inputs.quality }}
-    steps:
-      - name: Checkout repo for merge script
-        uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Install FFmpeg and merge video
-        run: |
-          set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y ffmpeg
-          python3 tools/merge_ash.py
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ash-lunchbox-short-videos
-          path:
+            } else if
